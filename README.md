@@ -31,6 +31,56 @@ jobs:
 
 ---
 
+### `ansible-lint.yml`
+Reusable workflow to lint and verify Ansible playbooks, roles, and collections using `ansible-lint` and optional `ansible-playbook --syntax-check`.
+
+#### Features
+- **Fast Tooling (uv)**: Installs `ansible-lint` (and `ansible-core`) in an isolated temporary virtual environment via `uv` with caching enabled.
+- **Galaxy Requirements**: Automatically installs Ansible Galaxy collections/roles from `requirements.yml` or `collections/requirements.yml` (or a custom `requirements-file`).
+- **Flexible Linting**: Supports custom `.ansible-lint` configuration files, rule profiles (`min`, `basic`, `moderate`, `safety`, `shared`, `production`), targeted paths, and extra CLI arguments.
+- **Explicit Playbook Verification**: Optionally runs `ansible-playbook --syntax-check` against specified playbooks and an inventory file in addition to `ansible-lint`'s built-in syntax checking.
+
+#### Example Usage
+
+```yaml
+name: Lint Ansible
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ansible:
+    uses: joeckr/ci-templates/.github/workflows/ansible-lint.yml@main
+    with:
+      working-directory: 'ansible'
+      # Optional configurations:
+      # profile: 'production'
+      # config: '.ansible-lint'
+      # requirements-file: 'requirements.yml'
+      # playbooks: 'site.yml'
+      # inventory: 'inventory/hosts.ini'
+```
+
+#### Inputs
+| Input | Description | Required | Default |
+| --- | --- | --- | --- |
+| `working-directory` | Working directory containing Ansible playbooks, roles, or collections | No | `'.'` |
+| `targets` | Optional space-separated list of playbooks, roles, or directories to lint | No | `''` |
+| `config` | Optional path to a custom `.ansible-lint` configuration file | No | `''` |
+| `profile` | Optional `ansible-lint` rule profile (`min`, `basic`, `moderate`, `safety`, `shared`, `production`) | No | `''` |
+| `ansible-lint-version` | Optional `ansible-lint` version to install | No | `''` |
+| `python-version` | Python version to set up | No | `'3.12'` |
+| `requirements-file` | Optional path to an Ansible Galaxy `requirements.yml` file (auto-detects if omitted) | No | `''` |
+| `syntax-check` | Run explicit `ansible-playbook --syntax-check` on playbooks listed in `playbooks` | No | `true` |
+| `playbooks` | Optional space- or newline-separated list of playbook paths to verify with `ansible-playbook --syntax-check` | No | `''` |
+| `inventory` | Optional inventory file path for `ansible-playbook --syntax-check` | No | `''` |
+| `args` | Optional extra arguments to pass to `ansible-lint` | No | `''` |
+
+---
+
 ### `betterleaks.yml`
 Reusable workflow to run Betterleaks for secret detection.
 
@@ -257,6 +307,105 @@ jobs:
 
 ---
 
+### `opentofu-docs.yml`
+Reusable workflow to verify that OpenTofu module documentation (`README.md`) is up to date using `terraform-docs`.
+
+#### Features
+- **Docs Drift Check**: Fails CI (`fail-on-diff: true`) when module inputs, outputs, providers, or requirements change without updating documentation.
+- **Recursive Submodule Support**: Optionally traverses submodules under `recursive-path` (default `modules`) when `recursive: true`.
+- **Read-Only & PR Safe**: Runs with minimal `contents: read` permissions and never pushes commits automatically.
+
+#### Example Usage
+
+```yaml
+name: OpenTofu Docs Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  docs:
+    uses: joeckr/ci-templates/.github/workflows/opentofu-docs.yml@main
+    with:
+      working-dir: '.'
+      recursive: true
+      recursive-path: 'modules'
+      # Optional configurations:
+      # output-file: 'README.md'
+      # output-method: 'inject'
+      # output-format: 'markdown table'
+      # config-file: '.terraform-docs.yml'
+      # fail-on-diff: true
+```
+
+#### Inputs
+| Input | Description | Required | Default |
+| --- | --- | --- | --- |
+| `working-dir` | Directory (or comma-separated list of directories) containing OpenTofu modules | No | `'.'` |
+| `output-file` | Output documentation file name relative to each module directory | No | `'README.md'` |
+| `output-method` | How `terraform-docs` writes output (`inject` or `replace`) | No | `'inject'` |
+| `output-format` | Output format for `terraform-docs` (e.g. `markdown table`, `markdown document`) | No | `'markdown table'` |
+| `config-file` | Optional path to a `.terraform-docs.yml` configuration file | No | `''` |
+| `recursive` | Recursively check documentation for submodules under `recursive-path` | No | `false` |
+| `recursive-path` | Subdirectory name to traverse when `recursive` is enabled | No | `'modules'` |
+| `fail-on-diff` | Fail the workflow if generated documentation differs from committed files | No | `true` |
+
+---
+
+### `opentofu-lint.yml`
+Reusable workflow to lint, format-check, validate, and optionally test OpenTofu manifests and modules.
+
+#### Features
+- **Smart Directory Discovery**: Automatically discovers all directories containing `.tf` or `.tofu` files under `working-directory` (or targets a single `module-path`), with support for `exclude-dirs`.
+- **Formatting Check**: Runs `tofu fmt -check -diff -recursive` to enforce consistent formatting.
+- **Manifest & Module Validation**: Runs `tofu init -backend=false` and `tofu validate` per discovered directory.
+- **TFLint Integration**: Runs `tflint` (with automatic `.tflint.hcl` discovery and plugin initialization).
+- **Optional OpenTofu Tests**: Can execute `tofu test` in directories containing `*.tftest.hcl` or `*.tftest.tofu` files.
+
+#### Example Usage
+
+```yaml
+name: Lint OpenTofu
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  opentofu:
+    uses: joeckr/ci-templates/.github/workflows/opentofu-lint.yml@main
+    with:
+      working-directory: 'modules'
+      # Optional configurations:
+      # module-path: 'modules/vm'
+      # tofu-version: '1.10.0'
+      # tflint: true
+      # tflint-config: '.tflint.hcl'
+      # run-tests: false
+      # exclude-dirs: 'examples,scratch'
+```
+
+#### Inputs
+| Input | Description | Required | Default |
+| --- | --- | --- | --- |
+| `working-directory` | Root directory to scan for OpenTofu manifests and modules | No | `'.'` |
+| `module-path` | Path to a single OpenTofu directory to check (ignores `working-directory` when set) | No | `''` |
+| `tofu-version` | OpenTofu version to install | No | `'latest'` |
+| `fmt` | Run `tofu fmt -check -diff -recursive` | No | `true` |
+| `validate` | Run `tofu init -backend=false` and `tofu validate` on discovered directories | No | `true` |
+| `tflint` | Run TFLint on discovered directories | No | `true` |
+| `tflint-version` | TFLint version to install | No | `'latest'` |
+| `tflint-config` | Optional path to a custom `.tflint.hcl` config file relative to repo root | No | `''` |
+| `run-tests` | Run `tofu test` in directories containing `*.tftest.hcl` or `*.tftest.tofu` files | No | `false` |
+| `exclude-dirs` | Optional comma- or newline-separated list of relative directory paths to exclude | No | `''` |
+
+---
+
 ### `push-helm-ghcr.yml`
 Reusable workflow to lint, package, and push Helm charts to GitHub Container Registry (GHCR) as OCI artifacts.
 
@@ -320,6 +469,89 @@ jobs:
 | Secret | Description | Required | Default |
 | --- | --- | --- | --- |
 | `github-token` | Token for authenticating with the registry | No | `secrets.GITHUB_TOKEN` |
+
+---
+
+### `push-tofu-ghcr.yml`
+Reusable workflow to validate, package, and push OpenTofu modules to GitHub Container Registry (GHCR) as native OpenTofu OCI module artifacts (`application/vnd.opentofu.modulepkg` / `archive/zip`).
+
+#### Features
+- **Enforced `tofu/<platform>` Path Structure**: Published OCI module paths are configurable via `platform` (e.g. `proxmox`, `cloud-run`, `aws`) and optional `subpath`, and always start with `tofu/<platform>/...`.
+- **Native OpenTofu OCI Format**: Packages module files into `.zip` archives and pushes via ORAS with `--artifact-type application/vnd.opentofu.modulepkg` and `archive/zip` media type, consumable directly via `source = "oci://ghcr.io/<owner>/tofu/<platform>/<module>?tag=<version>"`.
+- **GHCR Owner & Path Lowercasing**: Automatically normalizes owner, platform, subpath, and module names to lowercase to prevent GHCR rejected name errors.
+- **Smart Module Discovery**: Scans `modules-dir` (default `modules`) for OpenTofu modules, or targets a single module via `module-path` (with optional `module-name` override).
+- **Pre-Publish Verification & Safety**: Runs `tofu fmt -check` and `tofu validate` by default; automatically operates in dry-run mode on pull requests or when `dry-run: true`.
+- **Step Summary**: Emits a markdown table into the GitHub Actions run summary with ready-to-use `oci://` OpenTofu module source URLs.
+
+#### Example Usage
+
+```yaml
+name: Publish OpenTofu Modules
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  publish-tofu:
+    permissions:
+      contents: read
+      packages: write
+    uses: joeckr/ci-templates/.github/workflows/push-tofu-ghcr.yml@main
+    with:
+      platform: 'proxmox'
+      modules-dir: 'modules'
+      # Optional: nest under tofu/<platform>/<subpath>/<module>
+      # subpath: 'compute'
+      # Optional: publish a single module instead of scanning
+      # module-path: 'modules/vm'
+      # module-name: 'vm'
+      # Optional: explicit version (defaults to git tag or 0.0.0-<short-sha>)
+      # version: '1.0.0'
+      # dry-run: false
+    secrets:
+      github-token: ${{ secrets.GITHUB_TOKEN }}
+```
+
+Consuming a published module in OpenTofu:
+
+```hcl
+module "vm" {
+  source = "oci://ghcr.io/joeckr/tofu/proxmox/vm?tag=1.0.0"
+}
+```
+
+#### Inputs
+| Input | Description | Required | Default |
+| --- | --- | --- | --- |
+| `platform` | Target platform segment under `tofu/` (e.g. `proxmox`, `cloud-run`, `aws`). Path always starts with `tofu/<platform>` | **Yes** | — |
+| `subpath` | Optional additional path segment(s) after `tofu/<platform>` | No | `''` |
+| `module-path` | Path to a single OpenTofu module directory (ignores `modules-dir` when set) | No | `''` |
+| `module-name` | Optional module name override when publishing a single `module-path` | No | `''` |
+| `modules-dir` | Directory containing OpenTofu modules relative to repo root | No | `'modules'` |
+| `registry` | Container registry to push to | No | `'ghcr.io'` |
+| `org` | Organization or user owning the registry namespace | No | `${{ github.repository_owner }}` |
+| `version` | Version tag for the published module(s) (defaults to git tag without leading `v`, or `0.0.0-<short-sha>`) | No | `''` |
+| `tag-latest` | Also tag pushed module(s) as `latest` | No | `true` |
+| `tofu-version` | OpenTofu version to install for formatting and validation | No | `'latest'` |
+| `oras-version` | Optional ORAS CLI version to install | No | `''` |
+| `fmt` | Run `tofu fmt -check -diff` prior to packaging | No | `true` |
+| `validate` | Run `tofu init -backend=false` and `tofu validate` prior to packaging | No | `true` |
+| `dry-run` | Validate and package modules without pushing to registry | No | `false` |
+
+#### Secrets
+| Secret | Description | Required | Default |
+| --- | --- | --- | --- |
+| `github-token` | Token for authenticating with the registry | No | `secrets.GITHUB_TOKEN` |
+
+#### Outputs
+| Output | Description |
+| --- | --- |
+| `packages` | JSON array of packaged module OCI source URLs |
+| `version` | Resolved version tag used for packaging and publishing |
 
 ---
 
@@ -626,6 +858,52 @@ jobs:
 | `trivy-severity` | Vulnerability severities to scan for (comma-separated) | No | `'CRITICAL,HIGH'` |
 | `trivy-ignore-unfixed` | Ignore vulnerabilities without an available fix | No | `false` |
 | `exit-code` | Exit code when vulnerabilities are found (`'0'` for report-only, `'1'` to fail) | No | `'0'` |
+
+---
+
+### `trivy-config.yml`
+Reusable workflow to run Trivy IaC misconfiguration scanning (`scan-type: 'config'`) across OpenTofu, Terraform, Kubernetes, Helm, and Dockerfiles.
+
+#### Features
+- **IaC Misconfiguration Scanning**: Scans infrastructure-as-code files for security and compliance misconfigurations using `aquasecurity/trivy-action`.
+- **GitHub Advanced Security Integration**: Uploads SARIF results under the `trivy-config` category to surface findings in the GitHub Security tab.
+- **Job Summary**: Emits a markdown table into the GitHub Actions run summary detailing detected misconfigurations.
+- **Configurable Failure Mode**: Fails on findings by default (`exit-code: '1'`), or can run in report-only mode (`exit-code: '0'`).
+
+#### Example Usage
+
+```yaml
+name: Trivy Config Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  trivy-config:
+    permissions:
+      contents: read
+      security-events: write
+    uses: joeckr/ci-templates/.github/workflows/trivy-config.yml@main
+    with:
+      # Optional configurations:
+      # scan-ref: '.'
+      # trivy-severity: 'CRITICAL,HIGH'
+      # exit-code: '1'
+      # trivy-config: 'trivy.yaml'
+      # skip-dirs: 'examples,tests'
+```
+
+#### Inputs
+| Input | Description | Required | Default |
+| --- | --- | --- | --- |
+| `scan-ref` | Path to scan for IaC misconfigurations | No | `'.'` |
+| `trivy-severity` | Misconfiguration severities to scan for (comma-separated) | No | `'CRITICAL,HIGH'` |
+| `exit-code` | Exit code when misconfigurations are found (`'1'` to fail, `'0'` for report-only) | No | `'1'` |
+| `trivy-config` | Optional path to a custom `trivy.yaml` configuration file | No | `''` |
+| `skip-dirs` | Optional comma-separated list of directories to skip during scanning | No | `''` |
 
 ---
 

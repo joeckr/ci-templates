@@ -1,0 +1,408 @@
+name: Reusable OpenTofu Module Packaging and Push to GHCR
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: >-
+          Target platform segment under tofu/ (e.g. proxmox, cloud-run, aws, gcp).
+          Published OCI paths always start with tofu/<platform>
+        required: true
+        type: string
+      subpath:
+        description: >-
+          Optional additional path segment(s) after tofu/<platform>
+          (e.g. networking -> tofu/<platform>/networking/<module>)
+        required: false
+        type: string
+        default: ''
+      module-path:
+        description: 'Path to a single OpenTofu module directory (e.g. modules/vm). If provided, modules-dir is ignored'
+        required: false
+        type: string
+        default: ''
+      module-name:
+        description: 'Optional module name override when publishing a single module-path (defaults to directory basename)'
+        required: false
+        type: string
+        default: ''
+      modules-dir:
+        description: 'Directory containing OpenTofu modules relative to repository root'
+        required: false
+        type: string
+        default: 'modules'
+      registry:
+        description: 'Container registry to push to'
+        required: false
+        type: string
+        default: 'ghcr.io'
+      org:
+        description: 'Organization or user owning the registry namespace'
+        required: false
+        type: string
+        default: ${{ github.repository_owner }}
+      version:
+        description: >-
+          Version tag for the published module(s) (e.g. 1.0.0).
+          Defaults to the git tag (without leading v) on tag pushes, or 0.0.0-<short-sha> otherwise
+        required: false
+        type: string
+        default: ''
+      tag-latest:
+        description: 'Also tag pushed module(s) as latest'
+        required: false
+        type: boolean
+        default: true
+      tofu-version:
+        description: 'OpenTofu version to install for formatting and validation (e.g. latest, 1.10.0)'
+        required: false
+        type: string
+        default: 'latest'
+      oras-version:
+        description: 'Optional ORAS CLI version to install (defaults to setup-oras default)'
+        required: false
+        type: string
+        default: ''
+      fmt:
+        description: 'Run tofu fmt -check -diff prior to packaging'
+        required: false
+        type: boolean
+        default: true
+      validate:
+        description: 'Run tofu init -backend=false and tofu validate prior to packaging'
+        required: false
+        type: boolean
+        default: true
+      dry-run:
+        description: 'Validate and package modules but do not push to registry'
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      github-token:
+        description: 'Token for authenticating with the registry (defaults to GITHUB_TOKEN)'
+        required: false
+    outputs:
+      packages:
+        description: 'JSON array of packaged module OCI source URLs'
+        value: ${{ jobs.publish.outputs.packages }}
+      version:
+        description: 'Resolved version tag used for packaging and publishing'
+        value: ${{ jobs.publish.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Package & Publish OpenTofu Modules
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # required to publish OCI artifacts to GitHub Packages (GHCR)
+    outputs:
+      packages: ${{ steps.package.outputs.packages }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Set up OpenTofu
+        if: ${{ inputs.fmt || inputs.validate }}
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4  # v2.0.2
+        with:
+          tofu_version: ${{ inputs.tofu-version }}
+          tofu_wrapper: false
+
+      - name: Set up ORAS
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128  # v2.0.4
+        with:
+          version: ${{ inputs.oras-version }}
+
+      - name: Resolve Registry Path and Version
+        id: meta
+        env:
+          ORG: ${{ inputs.org }}
+          REGISTRY: ${{ inputs.registry }}
+          PLATFORM: ${{ inputs.platform }}
+          SUBPATH: ${{ inputs.subpath }}
+          VERSION_INPUT: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          # GHCR requires registry namespace/owner and path segments to be lowercase
+          OWNER=$(echo "$ORG" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+          # Normalize platform and strip optional leading "tofu/" so path always starts with tofu/<platform>
+          CLEAN_PLATFORM=$(echo "$PLATFORM" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^/*||;s|/*$||;s|^tofu/||')
+          if [ -z "$CLEAN_PLATFORM" ]; then
+            echo "ERROR: platform input is required and cannot be empty!"
+            exit 1
+          fi
+          if ! [[ "$CLEAN_PLATFORM" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "ERROR: Invalid platform '$CLEAN_PLATFORM'. Must be a single lowercase OCI path segment (e.g. proxmox, cloud-run, aws)."
+            exit 1
+          fi
+
+          # Normalize optional subpath under tofu/<platform>
+          CLEAN_SUBPATH=$(echo "$SUBPATH" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^/*||;s|/*$||;s|//*|/|g')
+          if [ -n "$CLEAN_SUBPATH" ]; then
+            if [[ "$CLEAN_SUBPATH" == *".."* ]] || ! [[ "$CLEAN_SUBPATH" =~ ^[a-z0-9][a-z0-9._/-]*$ ]]; then
+              echo "ERROR: Invalid subpath '$CLEAN_SUBPATH'. Must contain only lowercase alphanumeric, '.', '_', '-', and '/' characters."
+              exit 1
+            fi
+            BASE_PATH="tofu/${CLEAN_PLATFORM}/${CLEAN_SUBPATH}"
+          else
+            BASE_PATH="tofu/${CLEAN_PLATFORM}"
+          fi
+
+          # Resolve version tag
+          if [ -n "$VERSION_INPUT" ]; then
+            RESOLVED_VERSION=$(echo "$VERSION_INPUT" | tr -d '\r ' | sed 's/^v//')
+          elif [ "$REF_TYPE" = "tag" ]; then
+            RESOLVED_VERSION="${REF_NAME#v}"
+          else
+            RESOLVED_VERSION="0.0.0-${SHA:0:7}"
+          fi
+
+          if [ -z "$RESOLVED_VERSION" ]; then
+            echo "ERROR: Could not resolve a valid version tag!"
+            exit 1
+          fi
+
+          echo "Resolved owner: $OWNER"
+          echo "Resolved base OCI path: ${REGISTRY}/${OWNER}/${BASE_PATH}"
+          echo "Resolved version: $RESOLVED_VERSION"
+
+          {
+            echo "owner=$OWNER"
+            echo "platform=$CLEAN_PLATFORM"
+            echo "base_path=$BASE_PATH"
+            echo "version=$RESOLVED_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Registry
+        if: ${{ !inputs.dry-run && github.event_name != 'pull_request' }}
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          ACTOR: ${{ github.actor }}
+          INPUT_TOKEN: ${{ secrets.github-token }}
+          GITHUB_TOKEN_FALLBACK: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TOKEN="${INPUT_TOKEN:-$GITHUB_TOKEN_FALLBACK}"
+          echo "$TOKEN" | oras login "$REGISTRY" --username "$ACTOR" --password-stdin
+
+      - name: Discover and Validate Modules
+        id: discover
+        env:
+          MODULE_PATH: ${{ inputs.module-path }}
+          MODULE_NAME: ${{ inputs.module-name }}
+          MODULES_DIR: ${{ inputs.modules-dir }}
+          FMT: ${{ inputs.fmt }}
+          VALIDATE: ${{ inputs.validate }}
+        run: |
+          # Store tab-separated pairs: "<local_dir>\t<oci_module_subpath>"
+          : > "${RUNNER_TEMP}/discovered_modules.tsv"
+
+          if [ -n "$MODULE_PATH" ]; then
+            CLEAN_PATH=$(echo "$MODULE_PATH" | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^\./||;s|/*$||')
+            if [ ! -d "$CLEAN_PATH" ]; then
+              echo "ERROR: Specified module-path '$CLEAN_PATH' does not exist!"
+              exit 1
+            fi
+            if ! find "$CLEAN_PATH" -maxdepth 1 -type f \( -name "*.tf" -o -name "*.tofu" \) | grep -q .; then
+              echo "ERROR: No .tf or .tofu files found at specified module-path '$CLEAN_PATH'!"
+              exit 1
+            fi
+            if [ -n "$MODULE_NAME" ]; then
+              MOD_SUBPATH=$(echo "$MODULE_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^/*||;s|/*$||')
+            else
+              MOD_SUBPATH=$(basename "$CLEAN_PATH" | tr '[:upper:]' '[:lower:]')
+            fi
+            printf '%s\t%s\n' "$CLEAN_PATH" "$MOD_SUBPATH" >> "${RUNNER_TEMP}/discovered_modules.tsv"
+          else
+            CLEAN_DIR=$(echo "$MODULES_DIR" | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^\./||;s|/*$||')
+            [ -z "$CLEAN_DIR" ] && CLEAN_DIR="."
+            if [ ! -d "$CLEAN_DIR" ]; then
+              echo "ERROR: Specified modules-dir '$CLEAN_DIR' does not exist!"
+              exit 1
+            fi
+            while IFS= read -r mod_dir; do
+              mod_dir=$(echo "$mod_dir" | sed 's|^\./||;s|/*$||')
+              [ -z "$mod_dir" ] && continue
+              if [ "$mod_dir" = "$CLEAN_DIR" ]; then
+                MOD_SUBPATH=$(basename "$CLEAN_DIR" | tr '[:upper:]' '[:lower:]')
+              else
+                REL_PATH="${mod_dir#"${CLEAN_DIR}"/}"
+                MOD_SUBPATH=$(echo "$REL_PATH" | tr '[:upper:]' '[:lower:]')
+              fi
+              printf '%s\t%s\n' "$mod_dir" "$MOD_SUBPATH" >> "${RUNNER_TEMP}/discovered_modules.tsv"
+            done < <(
+              find "$CLEAN_DIR" \
+                \( -name ".git" -o -name ".terraform" -o -name ".terragrunt-cache" -o -name "examples" -o -name "tests" \) -prune -o \
+                -type f \( -name "*.tf" -o -name "*.tofu" \) -exec dirname {} \; | sort -u
+            )
+          fi
+
+          if [ ! -s "${RUNNER_TEMP}/discovered_modules.tsv" ]; then
+            echo "ERROR: No OpenTofu modules found!"
+            exit 1
+          fi
+
+          echo "Discovered modules:"
+          while IFS=$'\t' read -r mod_dir mod_subpath; do
+            echo " - ${mod_dir} -> ${mod_subpath}"
+          done < "${RUNNER_TEMP}/discovered_modules.tsv"
+
+          if [ "$FMT" = "true" ]; then
+            echo "::group::Checking OpenTofu Formatting"
+            while IFS=$'\t' read -r mod_dir _; do
+              echo "Checking formatting in ${mod_dir}..."
+              tofu fmt -check -diff "$mod_dir"
+            done < "${RUNNER_TEMP}/discovered_modules.tsv"
+            echo "::endgroup::"
+          fi
+
+          if [ "$VALIDATE" = "true" ]; then
+            echo "::group::Validating OpenTofu Modules"
+            while IFS=$'\t' read -r mod_dir _; do
+              echo "Validating ${mod_dir}..."
+              tofu -chdir="$mod_dir" init -backend=false -input=false
+              tofu -chdir="$mod_dir" validate
+            done < "${RUNNER_TEMP}/discovered_modules.tsv"
+            echo "::endgroup::"
+          fi
+
+      - name: Package Modules
+        id: package
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          OWNER: ${{ steps.meta.outputs.owner }}
+          BASE_PATH: ${{ steps.meta.outputs.base_path }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          PKG_DIR="${RUNNER_TEMP}/tofu-packages"
+          mkdir -p "$PKG_DIR"
+          : > "${RUNNER_TEMP}/packaged_modules.tsv"
+          SOURCES=()
+
+          echo "::group::Packaging OpenTofu Modules"
+          while IFS=$'\t' read -r mod_dir mod_subpath; do
+            [ -z "$mod_dir" ] && continue
+            SAFE_NAME=$(echo "$mod_subpath" | tr '/' '-')
+            ARCHIVE_NAME="${SAFE_NAME}-${VERSION}.zip"
+            ARCHIVE_PATH="${PKG_DIR}/${ARCHIVE_NAME}"
+            OCI_REPO="${REGISTRY}/${OWNER}/${BASE_PATH}/${mod_subpath}"
+            OCI_REF="${OCI_REPO}:${VERSION}"
+            OCI_SOURCE="oci://${OCI_REPO}?tag=${VERSION}"
+
+            echo "Packaging ${mod_dir} -> ${ARCHIVE_NAME} (${OCI_REF})..."
+            (
+              cd "$mod_dir"
+              zip -r "$ARCHIVE_PATH" . \
+                -x '.terraform/*' \
+                -x '.terraform/**' \
+                -x '*.tfstate*' \
+                -x '.git/*' \
+                -x '.git/**' \
+                -x '.DS_Store'
+            )
+
+            printf '%s\t%s\t%s\t%s\n' "$mod_dir" "$ARCHIVE_NAME" "$OCI_REF" "$OCI_SOURCE" >> "${RUNNER_TEMP}/packaged_modules.tsv"
+            SOURCES+=("$OCI_SOURCE")
+          done < "${RUNNER_TEMP}/discovered_modules.tsv"
+          echo "::endgroup::"
+
+          PACKAGES_JSON=$(printf '%s\n' "${SOURCES[@]}" | jq -R -s -c 'split("\n")[:-1]')
+          echo "packages=$PACKAGES_JSON" >> "$GITHUB_OUTPUT"
+          echo "Packaged module sources: $PACKAGES_JSON"
+
+      - name: Push Modules to Registry
+        id: push
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG_LATEST: ${{ inputs.tag-latest }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          EVENT_NAME: ${{ github.event_name }}
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          SHOULD_PUSH="true"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run enabled. Skipping push to registry."
+            SHOULD_PUSH="false"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "Pull request trigger detected. Skipping push to registry."
+            SHOULD_PUSH="false"
+          fi
+
+          PKG_DIR="${RUNNER_TEMP}/tofu-packages"
+          echo "::group::Pushing OpenTofu Modules"
+          while IFS=$'\t' read -r mod_dir archive_name oci_ref oci_source; do
+            [ -z "$archive_name" ] && continue
+            if [ "$SHOULD_PUSH" = "true" ]; then
+              echo "Pushing ${archive_name} to ${oci_ref}..."
+              (
+                cd "$PKG_DIR"
+                oras push "$oci_ref" \
+                  --artifact-type application/vnd.opentofu.modulepkg \
+                  --annotation "org.opencontainers.image.source=${SERVER_URL}/${REPOSITORY}" \
+                  --annotation "org.opencontainers.image.version=${VERSION}" \
+                  --annotation "org.opencontainers.image.revision=${SHA}" \
+                  "${archive_name}:archive/zip"
+              )
+              if [ "$TAG_LATEST" = "true" ]; then
+                echo "Tagging ${oci_ref} as latest..."
+                oras tag "$oci_ref" latest
+              fi
+              echo "Published! Consume with: source = \"${oci_source}\""
+            else
+              echo "[DRY-RUN] Would push ${archive_name} (${mod_dir}) to ${oci_ref}"
+              echo "[DRY-RUN] OpenTofu source: ${oci_source}"
+            fi
+          done < "${RUNNER_TEMP}/packaged_modules.tsv"
+          echo "::endgroup::"
+
+      - name: Generate Summary
+        if: always()
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          OWNER: ${{ steps.meta.outputs.owner }}
+          PLATFORM: ${{ steps.meta.outputs.platform }}
+          BASE_PATH: ${{ steps.meta.outputs.base_path }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG_LATEST: ${{ inputs.tag-latest }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          STATUS="Pushed"
+          if [ "$DRY_RUN" = "true" ] || [ "$EVENT_NAME" = "pull_request" ]; then
+            STATUS="Dry Run (Not Pushed)"
+          fi
+
+          {
+            echo "## OpenTofu Modules Build Summary"
+            echo ""
+            echo "| Module | Status | OpenTofu Source |"
+            echo "| --- | --- | --- |"
+            if [ -f "${RUNNER_TEMP}/packaged_modules.tsv" ]; then
+              while IFS=$'\t' read -r mod_dir _ _ oci_source; do
+                [ -z "$mod_dir" ] && continue
+                echo "| \`${mod_dir}\` | ${STATUS} | \`${oci_source}\` |"
+              done < "${RUNNER_TEMP}/packaged_modules.tsv"
+            fi
+            echo ""
+            echo "- **Registry**: \`${REGISTRY}\`"
+            echo "- **Owner/Org**: \`${OWNER}\`"
+            echo "- **Platform**: \`${PLATFORM}\`"
+            echo "- **Base Path**: \`${BASE_PATH}\`"
+            echo "- **Version**: \`${VERSION}\`"
+            echo "- **Tag Latest**: \`${TAG_LATEST}\`"
+            echo "- **Dry Run**: \`${DRY_RUN}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

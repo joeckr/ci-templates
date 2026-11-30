@@ -1,0 +1,246 @@
+name: OpenTofu Lint and Validate
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: 'Root directory to scan for OpenTofu manifests and modules'
+        required: false
+        type: string
+        default: '.'
+      module-path:
+        description: 'Path to a single OpenTofu directory to check. If provided, working-directory discovery is ignored'
+        required: false
+        type: string
+        default: ''
+      tofu-version:
+        description: 'OpenTofu version to install (e.g. latest, 1.10.0)'
+        required: false
+        type: string
+        default: 'latest'
+      fmt:
+        description: 'Run tofu fmt -check -diff -recursive'
+        required: false
+        type: boolean
+        default: true
+      validate:
+        description: 'Run tofu init -backend=false and tofu validate on discovered directories'
+        required: false
+        type: boolean
+        default: true
+      tflint:
+        description: 'Run TFLint on discovered directories'
+        required: false
+        type: boolean
+        default: true
+      tflint-version:
+        description: 'TFLint version to install (e.g. latest, v0.55.0)'
+        required: false
+        type: string
+        default: 'latest'
+      tflint-config:
+        description: 'Optional path to a custom .tflint.hcl config file relative to repository root'
+        required: false
+        type: string
+        default: ''
+      run-tests:
+        description: 'Run tofu test in directories containing *.tftest.hcl or *.tftest.tofu files'
+        required: false
+        type: boolean
+        default: false
+      exclude-dirs:
+        description: 'Optional comma- or newline-separated list of relative directory paths to exclude from discovery'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint & Validate OpenTofu
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4  # v2.0.2
+        with:
+          tofu_version: ${{ inputs.tofu-version }}
+          tofu_wrapper: false
+
+      - name: Set up TFLint
+        if: ${{ inputs.tflint }}
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337  # v6.3.2
+        with:
+          tflint_version: ${{ inputs.tflint-version }}
+
+      - name: Discover OpenTofu Directories
+        id: discover
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          MODULE_PATH: ${{ inputs.module-path }}
+          EXCLUDE_DIRS: ${{ inputs.exclude-dirs }}
+        run: |
+          DIRS=()
+          EXCLUDES=()
+
+          if [ -n "$EXCLUDE_DIRS" ]; then
+            while IFS= read -r item; do
+              item=$(echo "$item" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^\./||;s|/*$||')
+              [ -n "$item" ] && EXCLUDES+=("$item")
+            done < <(echo "$EXCLUDE_DIRS" | tr ',' '\n')
+          fi
+
+          is_excluded() {
+            local candidate="$1"
+            for ex in "${EXCLUDES[@]}"; do
+              if [ "$candidate" = "$ex" ] || [[ "$candidate" == "$ex/"* ]]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          if [ -n "$MODULE_PATH" ]; then
+            CLEAN_PATH=$(echo "$MODULE_PATH" | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^\./||;s|/*$||')
+            if [ ! -d "$CLEAN_PATH" ]; then
+              echo "ERROR: Specified module-path '$CLEAN_PATH' does not exist!"
+              exit 1
+            fi
+            if ! find "$CLEAN_PATH" -maxdepth 1 -type f \( -name "*.tf" -o -name "*.tofu" \) | grep -q .; then
+              echo "ERROR: No .tf or .tofu files found in '$CLEAN_PATH'!"
+              exit 1
+            fi
+            DIRS+=("$CLEAN_PATH")
+          else
+            CLEAN_DIR=$(echo "$WORKING_DIRECTORY" | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|/*$||')
+            [ -z "$CLEAN_DIR" ] && CLEAN_DIR="."
+            if [ ! -d "$CLEAN_DIR" ]; then
+              echo "ERROR: Specified working-directory '$CLEAN_DIR' does not exist!"
+              exit 1
+            fi
+            while IFS= read -r dir; do
+              dir="${dir#./}"
+              [ -z "$dir" ] && dir="."
+              if is_excluded "$dir"; then
+                echo "Excluding directory: $dir"
+                continue
+              fi
+              DIRS+=("$dir")
+            done < <(
+              find "$CLEAN_DIR" \
+                \( -name ".git" -o -name ".terraform" -o -name ".terragrunt-cache" \) -prune -o \
+                -type f \( -name "*.tf" -o -name "*.tofu" \) -exec dirname {} \; | sort -u
+            )
+          fi
+
+          if [ ${#DIRS[@]} -eq 0 ]; then
+            echo "ERROR: No OpenTofu directories found!"
+            exit 1
+          fi
+
+          echo "Discovered OpenTofu directories:"
+          for d in "${DIRS[@]}"; do
+            echo " - $d"
+          done
+
+          printf "%s\n" "${DIRS[@]}" > "${RUNNER_TEMP}/discovered_tofu_dirs.txt"
+
+      - name: Check Formatting
+        if: ${{ inputs.fmt }}
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          MODULE_PATH: ${{ inputs.module-path }}
+        run: |
+          TARGET="${MODULE_PATH:-$WORKING_DIRECTORY}"
+          TARGET=$(echo "$TARGET" | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          [ -z "$TARGET" ] && TARGET="."
+          echo "Running tofu fmt -check -diff -recursive on '$TARGET'..."
+          tofu fmt -check -diff -recursive "$TARGET"
+
+      - name: Validate Manifests and Modules
+        if: ${{ inputs.validate }}
+        run: |
+          while IFS= read -r dir; do
+            [ -z "$dir" ] && continue
+            echo "::group::Validating $dir"
+            tofu -chdir="$dir" init -backend=false -input=false
+            tofu -chdir="$dir" validate
+            echo "::endgroup::"
+          done < "${RUNNER_TEMP}/discovered_tofu_dirs.txt"
+
+      - name: Run TFLint
+        if: ${{ inputs.tflint }}
+        env:
+          TFLINT_CONFIG: ${{ inputs.tflint-config }}
+        run: |
+          CONFIG_ARGS=()
+          if [ -n "$TFLINT_CONFIG" ]; then
+            if [ ! -f "$TFLINT_CONFIG" ]; then
+              echo "ERROR: Specified tflint-config '$TFLINT_CONFIG' does not exist!"
+              exit 1
+            fi
+            ABS_CONFIG="$(realpath "$TFLINT_CONFIG")"
+            CONFIG_ARGS=(--config "$ABS_CONFIG")
+            tflint --init "${CONFIG_ARGS[@]}"
+          elif [ -f ".tflint.hcl" ]; then
+            ABS_CONFIG="$(realpath .tflint.hcl)"
+            CONFIG_ARGS=(--config "$ABS_CONFIG")
+            tflint --init "${CONFIG_ARGS[@]}"
+          fi
+
+          while IFS= read -r dir; do
+            [ -z "$dir" ] && continue
+            echo "::group::TFLint $dir"
+            if [ ${#CONFIG_ARGS[@]} -eq 0 ] && [ -f "$dir/.tflint.hcl" ]; then
+              tflint --chdir="$dir" --init
+            fi
+            tflint --chdir="$dir" "${CONFIG_ARGS[@]}"
+            echo "::endgroup::"
+          done < "${RUNNER_TEMP}/discovered_tofu_dirs.txt"
+
+      - name: Run OpenTofu Tests
+        if: ${{ inputs.run-tests }}
+        run: |
+          while IFS= read -r dir; do
+            [ -z "$dir" ] && continue
+            if find "$dir" -maxdepth 2 -type f \( -name "*.tftest.hcl" -o -name "*.tftest.tofu" \) | grep -q .; then
+              echo "::group::Testing $dir"
+              tofu -chdir="$dir" init -backend=false -input=false
+              tofu -chdir="$dir" test
+              echo "::endgroup::"
+            fi
+          done < "${RUNNER_TEMP}/discovered_tofu_dirs.txt"
+
+      - name: Generate Summary
+        if: always()
+        env:
+          FMT: ${{ inputs.fmt }}
+          VALIDATE: ${{ inputs.validate }}
+          TFLINT: ${{ inputs.tflint }}
+          RUN_TESTS: ${{ inputs.run-tests }}
+        run: |
+          {
+            echo "## OpenTofu Lint & Validate Summary"
+            echo ""
+            echo "- **Format Check**: \`${FMT}\`"
+            echo "- **Validate**: \`${VALIDATE}\`"
+            echo "- **TFLint**: \`${TFLINT}\`"
+            echo "- **Tests**: \`${RUN_TESTS}\`"
+            echo ""
+            if [ -f "${RUNNER_TEMP}/discovered_tofu_dirs.txt" ]; then
+              echo "### Checked Directories"
+              echo ""
+              while IFS= read -r dir; do
+                [ -z "$dir" ] && continue
+                echo "- \`${dir}\`"
+              done < "${RUNNER_TEMP}/discovered_tofu_dirs.txt"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
