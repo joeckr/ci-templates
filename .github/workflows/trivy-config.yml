@@ -1,0 +1,100 @@
+name: Trivy Config Scan
+
+on:
+  workflow_call:
+    inputs:
+      scan-ref:
+        description: 'Path to scan for IaC misconfigurations (OpenTofu, Terraform, Kubernetes, Helm, Dockerfiles)'
+        required: false
+        type: string
+        default: '.'
+      trivy-severity:
+        description: 'Misconfiguration severities to scan for'
+        required: false
+        type: string
+        default: 'CRITICAL,HIGH'
+      exit-code:
+        description: 'Exit code when misconfigurations are found (set to 1 to fail the workflow, 0 to report only)'
+        required: false
+        type: string
+        default: '1'
+      trivy-config:
+        description: 'Optional path to a custom trivy.yaml configuration file'
+        required: false
+        type: string
+        default: ''
+      skip-dirs:
+        description: 'Optional comma-separated list of directories to skip during scanning'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-config:
+    name: Run Trivy Config Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write  # required to upload SARIF results to GitHub Advanced Security
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Trivy IaC Misconfiguration Scanner (SARIF)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: 'config'
+          scan-ref: ${{ inputs.scan-ref }}
+          format: 'sarif'
+          output: 'trivy-config-results.sarif'
+          severity: ${{ inputs.trivy-severity }}
+          trivy-config: ${{ inputs.trivy-config }}
+          skip-dirs: ${{ inputs.skip-dirs }}
+          exit-code: '0'
+
+      - name: Upload Trivy SARIF Report
+        if: hashFiles('trivy-config-results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          sarif_file: 'trivy-config-results.sarif'
+          category: 'trivy-config'
+
+      - name: Run Trivy IaC Misconfiguration Scanner (Table)
+        id: scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: 'config'
+          scan-ref: ${{ inputs.scan-ref }}
+          format: 'table'
+          output: 'trivy-config-table.txt'
+          severity: ${{ inputs.trivy-severity }}
+          trivy-config: ${{ inputs.trivy-config }}
+          skip-dirs: ${{ inputs.skip-dirs }}
+          exit-code: ${{ inputs.exit-code }}
+          skip-setup-trivy: true
+
+      - name: Add Job Summary
+        if: always()
+        env:
+          SCAN_REF: ${{ inputs.scan-ref }}
+          TRIVY_SEVERITY: ${{ inputs.trivy-severity }}
+        run: |
+          {
+            echo "## 🛡️ Trivy Config (IaC) Scan"
+            echo "- **Target**: \`${SCAN_REF}\`"
+            echo "- **Severities**: \`${TRIVY_SEVERITY}\`"
+            echo ""
+
+            if [ -f trivy-config-table.txt ] && [ -s trivy-config-table.txt ]; then
+              echo '```'
+              cat trivy-config-table.txt
+              echo '```'
+            else
+              echo "✅ No IaC misconfigurations found matching the criteria."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

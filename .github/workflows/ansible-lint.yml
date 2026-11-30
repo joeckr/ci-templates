@@ -1,0 +1,193 @@
+name: Ansible Lint and Verify
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: 'Working directory containing Ansible playbooks, roles, or collections'
+        required: false
+        type: string
+        default: '.'
+      targets:
+        description: 'Optional space-separated list of playbooks, roles, or directories to lint (defaults to working-directory)'
+        required: false
+        type: string
+        default: ''
+      config:
+        description: 'Optional path to a custom .ansible-lint configuration file'
+        required: false
+        type: string
+        default: ''
+      profile:
+        description: 'Optional ansible-lint rule profile (min, basic, moderate, safety, shared, production)'
+        required: false
+        type: string
+        default: ''
+      ansible-lint-version:
+        description: 'Optional ansible-lint version to install (e.g. 25.1.0; defaults to latest)'
+        required: false
+        type: string
+        default: ''
+      python-version:
+        description: 'Python version to set up'
+        required: false
+        type: string
+        default: '3.14'
+      requirements-file:
+        description: >-
+          Optional path to an Ansible Galaxy requirements.yml file to install before linting
+          (auto-detects requirements.yml or collections/requirements.yml in working-directory if omitted)
+        required: false
+        type: string
+        default: ''
+      syntax-check:
+        description: >-
+          Run explicit ansible-playbook --syntax-check on playbooks listed in the playbooks input
+          (note: ansible-lint also runs syntax checks automatically)
+        required: false
+        type: boolean
+        default: true
+      playbooks:
+        description: 'Optional space- or newline-separated list of playbook paths to verify with ansible-playbook --syntax-check'
+        required: false
+        type: string
+        default: ''
+      inventory:
+        description: 'Optional inventory file path for ansible-playbook --syntax-check'
+        required: false
+        type: string
+        default: ''
+      args:
+        description: 'Optional extra arguments to pass to ansible-lint'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  ansible-lint:
+    name: Lint & Verify Ansible
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Install ansible-lint
+        env:
+          ANSIBLE_LINT_VERSION: ${{ inputs.ansible-lint-version }}
+        run: |
+          VENV_DIR="${RUNNER_TEMP}/ansible-lint-venv"
+          uv venv "$VENV_DIR"
+          if [ -n "$ANSIBLE_LINT_VERSION" ]; then
+            uv pip install --python "${VENV_DIR}/bin/python" "ansible-lint==${ANSIBLE_LINT_VERSION}"
+          else
+            uv pip install --python "${VENV_DIR}/bin/python" ansible-lint
+          fi
+          echo "${VENV_DIR}/bin" >> "$GITHUB_PATH"
+
+      - name: Install Ansible Galaxy Requirements
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          REQUIREMENTS_FILE: ${{ inputs.requirements-file }}
+        run: |
+          REQ_PATH=""
+          if [ -n "$REQUIREMENTS_FILE" ]; then
+            if [ ! -f "$REQUIREMENTS_FILE" ]; then
+              echo "ERROR: Specified requirements-file '$REQUIREMENTS_FILE' does not exist!"
+              exit 1
+            fi
+            REQ_PATH="$REQUIREMENTS_FILE"
+          elif [ -f "requirements.yml" ]; then
+            REQ_PATH="requirements.yml"
+          elif [ -f "collections/requirements.yml" ]; then
+            REQ_PATH="collections/requirements.yml"
+          fi
+
+          if [ -n "$REQ_PATH" ]; then
+            echo "::group::Installing Ansible Galaxy requirements from ${REQ_PATH}"
+            ansible-galaxy install -r "$REQ_PATH"
+            echo "::endgroup::"
+          else
+            echo "No Ansible Galaxy requirements.yml found, skipping."
+          fi
+
+      - name: Run ansible-lint
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TARGETS: ${{ inputs.targets }}
+          CONFIG: ${{ inputs.config }}
+          PROFILE: ${{ inputs.profile }}
+          EXTRA_ARGS: ${{ inputs.args }}
+        run: |
+          LINT_ARGS=()
+          if [ -n "$CONFIG" ]; then
+            LINT_ARGS+=(-c "$CONFIG")
+          fi
+          if [ -n "$PROFILE" ]; then
+            LINT_ARGS+=(--profile "$PROFILE")
+          fi
+
+          echo "Running ansible-lint..."
+          # shellcheck disable=SC2086
+          ansible-lint "${LINT_ARGS[@]}" $EXTRA_ARGS $TARGETS
+
+      - name: Run Playbook Syntax Check
+        if: ${{ inputs.syntax-check && inputs.playbooks != '' }}
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          PLAYBOOKS: ${{ inputs.playbooks }}
+          INVENTORY: ${{ inputs.inventory }}
+        run: |
+          INV_ARGS=()
+          if [ -n "$INVENTORY" ]; then
+            INV_ARGS=(-i "$INVENTORY")
+          fi
+
+          echo "::group::Running ansible-playbook --syntax-check"
+          while IFS= read -r pb; do
+            pb=$(echo "$pb" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$pb" ] && continue
+            echo "Checking syntax of ${pb}..."
+            ansible-playbook --syntax-check "${INV_ARGS[@]}" "$pb"
+          done < <(echo "$PLAYBOOKS" | tr ' ' '\n')
+          echo "::endgroup::"
+
+      - name: Generate Summary
+        if: always()
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          TARGETS: ${{ inputs.targets }}
+          PROFILE: ${{ inputs.profile }}
+          SYNTAX_CHECK: ${{ inputs.syntax-check }}
+          PLAYBOOKS: ${{ inputs.playbooks }}
+        run: |
+          {
+            echo "## Ansible Lint & Verify Summary"
+            echo ""
+            echo "- **Working Directory**: \`${WORKING_DIRECTORY}\`"
+            if [ -n "$TARGETS" ]; then
+              echo "- **Targets**: \`${TARGETS}\`"
+            fi
+            if [ -n "$PROFILE" ]; then
+              echo "- **Profile**: \`${PROFILE}\`"
+            fi
+            if [ "$SYNTAX_CHECK" = "true" ] && [ -n "$PLAYBOOKS" ]; then
+              echo "- **Explicit Playbook Syntax Check**: \`enabled\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

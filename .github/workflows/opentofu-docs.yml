@@ -1,0 +1,73 @@
+name: OpenTofu Docs Check
+
+on:
+  workflow_call:
+    inputs:
+      working-dir:
+        description: 'Directory (or comma-separated list of directories) containing OpenTofu modules'
+        required: false
+        type: string
+        default: '.'
+      output-file:
+        description: 'Output documentation file name relative to each module directory'
+        required: false
+        type: string
+        default: 'README.md'
+      output-method:
+        description: 'How terraform-docs writes output (inject or replace)'
+        required: false
+        type: string
+        default: 'inject'
+      output-format:
+        description: 'Output format for terraform-docs (e.g. markdown table, markdown document)'
+        required: false
+        type: string
+        default: 'markdown table'
+      config-file:
+        description: 'Optional path to a .terraform-docs.yml configuration file'
+        required: false
+        type: string
+        default: ''
+      recursive:
+        description: 'Recursively check documentation for submodules under recursive-path'
+        required: false
+        type: boolean
+        default: false
+      recursive-path:
+        description: 'Subdirectory name to traverse when recursive is enabled'
+        required: false
+        type: string
+        default: 'modules'
+      fail-on-diff:
+        description: 'Fail the workflow if generated documentation differs from committed files'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Check OpenTofu Docs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check OpenTofu Module Documentation
+        uses: terraform-docs/gh-actions@6de6da0cefcc6b4b7a5cbea4d79d97060733093c  # v1.4.1
+        with:
+          working-dir: ${{ inputs.working-dir }}
+          output-file: ${{ inputs.output-file }}
+          output-method: ${{ inputs.output-method }}
+          output-format: ${{ inputs.output-format }}
+          config-file: ${{ inputs.config-file }}
+          recursive: ${{ inputs.recursive }}
+          recursive-path: ${{ inputs.recursive-path }}
+          fail-on-diff: ${{ inputs.fail-on-diff }}
+          git-push: 'false'
