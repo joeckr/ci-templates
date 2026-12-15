@@ -41,8 +41,8 @@ jobs:
 
       - name: Run Betterleaks with config
         if: steps.config.outputs.exists == 'true'
-        run: betterleaks dir . --config .betterleaks.toml --verbose
+        run: betterleaks fs . --config .betterleaks.toml
 
       - name: Run Betterleaks without config (Full scan)
         if: steps.config.outputs.exists == 'false'
-        run: betterleaks dir . --verbose
+        run: betterleaks fs .
