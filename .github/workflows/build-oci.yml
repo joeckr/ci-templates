@@ -51,6 +51,18 @@ on:
         required: false
         type: boolean
         default: false
+      dhi-login:
+        description: 'Log in to Docker Hardened Images (dhi.io) before building (requires dhi-username and dhi-token secrets)'
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      dhi-username:
+        description: 'Docker Hub username for pulling base images from dhi.io'
+        required: false
+      dhi-token:
+        description: 'Docker Hub Personal Access Token for pulling base images from dhi.io'
+        required: false
 
 permissions:
   contents: read
@@ -83,6 +95,14 @@ jobs:
           registry: ${{ inputs.registry }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hardened Images (dhi.io)
+        if: inputs.dhi-login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.dhi-username }}
+          password: ${{ secrets.dhi-token }}
 
       - name: Determine Image Tags and Labels
         id: meta
