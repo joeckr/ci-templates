@@ -414,6 +414,7 @@ Reusable workflow to lint, package, and push Helm charts to GitHub Container Reg
 - **GHCR Owner Lowercasing**: Automatically converts username/org namespace to lowercase to prevent GHCR rejected name errors.
 - **Smart Chart Discovery**: Automatically scans a directory (default `chart`) for charts, or targets a specific chart via `chart-path`.
 - **External Helm Repositories**: Supports adding external Helm repositories (e.g. Longhorn, Bitnami) via `helm-repos` prior to dependency resolution.
+- **DHI OCI Authentication**: Optionally authenticates with `dhi.io` using `dhi-username` and `dhi-token` secrets so `helm dependency build` can pull OCI chart dependencies from Docker Hardened Images (including on pull requests and dry runs).
 - **Conditional Dependency Build**: Checks for `Chart.lock` or `dependencies:` in `Chart.yaml` before running `helm dependency build`.
 - **Linting & Safety**: Runs `helm lint` by default; automatically operates in dry-run mode on pull requests or when `dry-run: true`.
 - **Step Summary**: Emits a markdown table into the GitHub Actions run summary detailing packaged charts and destination OCI URLs.
@@ -447,6 +448,9 @@ jobs:
       # dry-run: false
     secrets:
       github-token: ${{ secrets.GITHUB_TOKEN }}
+      # Optional: authenticate with dhi.io for oci://dhi.io/... chart dependencies
+      # dhi-username: ${{ secrets.DHI_USERNAME }}
+      # dhi-token: ${{ secrets.DHI_TOKEN }}
 ```
 
 #### Inputs
@@ -469,6 +473,8 @@ jobs:
 | Secret | Description | Required | Default |
 | --- | --- | --- | --- |
 | `github-token` | Token for authenticating with the registry | No | `secrets.GITHUB_TOKEN` |
+| `dhi-username` | Docker username for authenticating with `dhi.io` to pull OCI chart dependencies | No | `''` |
+| `dhi-token` | Docker Personal Access Token for authenticating with `dhi.io` to pull OCI chart dependencies | No | `''` |
 
 ---
 

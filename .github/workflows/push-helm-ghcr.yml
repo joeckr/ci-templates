@@ -69,6 +69,12 @@ on:
       github-token:
         description: 'Token for authenticating with the registry (defaults to GITHUB_TOKEN)'
         required: false
+      dhi-username:
+        description: 'Docker username for authenticating with dhi.io to pull OCI chart dependencies'
+        required: false
+      dhi-token:
+        description: 'Docker Personal Access Token for authenticating with dhi.io to pull OCI chart dependencies'
+        required: false
     outputs:
       packages:
         description: 'JSON array of packaged chart files'
@@ -109,6 +115,20 @@ jobs:
         run: |
           TOKEN="${INPUT_TOKEN:-$GITHUB_TOKEN_FALLBACK}"
           echo "$TOKEN" | helm registry login "$REGISTRY" --username "$ACTOR" --password-stdin
+
+      - name: Log in to DHI Registry
+        env:
+          DHI_USERNAME: ${{ secrets.dhi-username }}
+          DHI_TOKEN: ${{ secrets.dhi-token }}
+        run: |
+          if [ -n "$DHI_USERNAME" ] && [ -n "$DHI_TOKEN" ]; then
+            echo "$DHI_TOKEN" | helm registry login dhi.io --username "$DHI_USERNAME" --password-stdin
+          elif [ -n "$DHI_USERNAME" ] || [ -n "$DHI_TOKEN" ]; then
+            echo "::error::Both dhi-username and dhi-token secrets must be provided to authenticate with dhi.io."
+            exit 1
+          else
+            echo "DHI credentials not provided; skipping dhi.io registry login."
+          fi
 
       - name: Add Helm Repositories
         if: ${{ inputs.helm-repos != '' }}
