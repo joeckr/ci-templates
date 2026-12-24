@@ -1,12 +1,15 @@
 [tools]
 betterleaks = "latest"
-actionlint = "latest"
+arbitre = "latest"
 shellcheck = "latest"
 zizmor = "latest"
 hk = "latest"
 pkl = "latest"
 tombi = "latest"
 yamllint = "latest"
+
+[hooks]
+enter = "mise install --quiet"
 
 [tasks.install]
 description = "Install tools, hook up hooks, configure repo settings, and prepare environment"

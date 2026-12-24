@@ -51,6 +51,7 @@ jobs:
   docs:
     name: Check OpenTofu Docs
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:

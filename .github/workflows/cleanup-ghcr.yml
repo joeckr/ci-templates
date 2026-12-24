@@ -39,6 +39,7 @@ jobs:
   cleanup:
     name: Cleanup GHCR Orphan Digests
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: write

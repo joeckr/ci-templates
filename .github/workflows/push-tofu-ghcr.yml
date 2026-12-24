@@ -97,6 +97,7 @@ jobs:
   publish:
     name: Package & Publish OpenTofu Modules
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: write  # required to publish OCI artifacts to GitHub Packages (GHCR)
@@ -199,6 +200,7 @@ jobs:
 
       - name: Discover and Validate Modules
         id: discover
+        shell: bash
         env:
           MODULE_PATH: ${{ inputs.module-path }}
           MODULE_NAME: ${{ inputs.module-name }}
@@ -215,7 +217,8 @@ jobs:
               echo "ERROR: Specified module-path '$CLEAN_PATH' does not exist!"
               exit 1
             fi
-            if ! find "$CLEAN_PATH" -maxdepth 1 -type f \( -name "*.tf" -o -name "*.tofu" \) | grep -q .; then
+            MANIFEST=$(find "$CLEAN_PATH" -maxdepth 1 -type f \( -name "*.tf" -o -name "*.tofu" \) -print -quit)
+            if [ -z "$MANIFEST" ]; then
               echo "ERROR: No .tf or .tofu files found at specified module-path '$CLEAN_PATH'!"
               exit 1
             fi

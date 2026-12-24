@@ -21,6 +21,7 @@ jobs:
   trivy:
     name: Run Trivy FS Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
       security-events: write  # required to upload SARIF results to GitHub Advanced Security

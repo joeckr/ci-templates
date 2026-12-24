@@ -11,7 +11,7 @@ Reusable workflow to run Actionlint for linting GitHub Actions workflows.
 
 #### Features
 - **Workflow Linting**: Uses `actionlint` to static check GitHub Actions workflows.
-- **Fast Execution**: Downloads the official actionlint binary to run locally in the runner.
+- **Verified Download**: Downloads the pinned official actionlint binary and verifies its checksum.
 
 #### Example Usage
 
@@ -81,6 +81,33 @@ jobs:
 
 ---
 
+### `arbitre.yml`
+Reusable workflow to lint GitHub Actions workflows and Dependabot configuration with Arbitre.
+
+#### Features
+- **Workflow Linting**: Checks workflows and Dependabot configuration using Arbitre's default profile.
+- **Annotations**: Reports findings directly on GitHub Actions runs.
+
+#### Example Usage
+
+```yaml
+name: Run Arbitre
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  arbitre:
+    permissions:
+      contents: read
+    uses: joeckr/ci-templates/.github/workflows/arbitre.yml@main
+```
+
+---
+
 ### `betterleaks.yml`
 Reusable workflow to run Betterleaks for secret detection.
 
@@ -113,7 +140,7 @@ Reusable container build workflow for building and pushing multi-platform contai
 - **Standard Image Building**: Provides a straightforward template to build and push an OCI image to GHCR.
 - **Multi-Platform Support**: Sets up QEMU and Docker Buildx to build for multiple architectures (default: `linux/amd64,linux/arm64`).
 - **Semantic Version Integration**: Designed to be chained with `semantic.yml` to automatically tag images based on semantic version bumps.
-- **Buildx Caching**: Leverages GitHub Actions cache (`type=gha`) for fast incremental builds.
+- **Cache Safety**: Published images are built without restoring GitHub Actions caches.
 - **Dry-Run & PR Safety**: Skips image push on pull requests or when `dry-run: true`.
 
 #### Example Usage
@@ -1081,7 +1108,7 @@ This repository uses [`mise`](https://mise.jdx.dev/) for environment and tool ma
 - **Conventional Commits**: Validates commit messages via `check_conventional_commit` on `commit-msg`.
 - **Branch Protection**: Prevents direct commits to `main` via `no-commit-to-branch` (enforcing feature branches and pull requests).
 - **Secret Detection**: Scans for leaked credentials and secrets via `betterleaks`.
-- **Workflow Linting**: Static analysis of GitHub Actions workflows via `actionlint`.
+- **Workflow Linting**: Static analysis of GitHub Actions workflows, composite actions, and Dependabot configuration via `arbitre`.
 - **Security Auditing**: Audits GitHub Actions workflows for security vulnerabilities via `zizmor`.
 - **Shell Script Linting**: Analyzes shell scripts for issues and best practices via `shellcheck`.
 - **YAML Linting**: Lints YAML files using `yamllint` in strict mode (with line length and formatting rules).

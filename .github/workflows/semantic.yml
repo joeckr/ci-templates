@@ -89,6 +89,7 @@ jobs:
   release:
     name: Semantic Version & Release
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: write  # required to create Git tags, commit chart bumps, and publish GitHub releases
     outputs:
@@ -180,13 +181,13 @@ jobs:
               while IFS= read -r sha; do
                 [ -z "$sha" ] && continue
                 SUBJECT=$(git log -1 --pretty=format:"%s" "$sha")
-                if echo "$SUBJECT" | grep -E -q '^(feat|fix|perf)(\([^\)]+\))?!?:'; then
+                if grep -E -q '^(feat|fix|perf)(\([^\)]+\))?!?:' <<< "$SUBJECT"; then
                   BODY=$(git log -1 --pretty=format:"%b" "$sha")
-                  if echo "$BODY" | grep -q 'update-type: version-update:semver-major'; then
+                  if grep -q 'update-type: version-update:semver-major' <<< "$BODY"; then
                     HAS_MAJOR=$((HAS_MAJOR + 1))
-                  elif echo "$BODY" | grep -q 'update-type: version-update:semver-minor'; then
+                  elif grep -q 'update-type: version-update:semver-minor' <<< "$BODY"; then
                     HAS_MINOR=$((HAS_MINOR + 1))
-                  elif echo "$BODY" | grep -q 'update-type: version-update:semver-patch'; then
+                  elif grep -q 'update-type: version-update:semver-patch' <<< "$BODY"; then
                     HAS_PATCH=$((HAS_PATCH + 1))
                   fi
                 fi

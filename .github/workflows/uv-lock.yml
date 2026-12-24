@@ -16,6 +16,7 @@ jobs:
   uv-lock:
     name: Check uv lockfile integrity
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:

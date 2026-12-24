@@ -16,6 +16,7 @@ jobs:
   uv-audit:
     name: Run uv audit
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:
