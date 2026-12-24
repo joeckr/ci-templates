@@ -45,6 +45,7 @@ jobs:
   pytest:
     name: Run Pytest
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
       pull-requests: write
@@ -95,6 +96,7 @@ jobs:
           fi
 
       - name: Run Pytest
+        shell: bash
         working-directory: ${{ inputs.working-directory }}
         env:
           PYTEST_ARGS: ${{ inputs.pytest-args }}

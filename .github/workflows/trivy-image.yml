@@ -35,6 +35,7 @@ jobs:
   trivy-image:
     name: Run Trivy Image Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: read

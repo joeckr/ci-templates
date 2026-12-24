@@ -87,6 +87,7 @@ jobs:
   publish:
     name: Package & Publish Helm Charts
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: write  # required to publish OCI Helm charts to GitHub Packages (GHCR)
@@ -226,6 +227,7 @@ jobs:
 
       - name: Package Charts
         id: package
+        shell: bash
         env:
           VERSION: ${{ inputs.version }}
           APP_VERSION: ${{ inputs.app-version }}

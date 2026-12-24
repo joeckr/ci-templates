@@ -10,6 +10,7 @@ jobs:
   gitleaks:
     name: Run Gitleaks
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:
@@ -20,10 +21,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Gitleaks
+        shell: bash
         run: |
-          VERSION=$(curl -s https://api.github.com/repos/gitleaks/gitleaks/releases/latest \
-            | grep '"tag_name":' \
-            | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION=$(curl -fsS https://api.github.com/repos/gitleaks/gitleaks/releases/latest | jq -er '.tag_name')
           VERSION=${VERSION#v}
           TAR_URL="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
           wget -qO- "$TAR_URL" | sudo tar -xz -C /usr/local/bin gitleaks

@@ -70,6 +70,7 @@ jobs:
   ansible-lint:
     name: Lint & Verify Ansible
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:

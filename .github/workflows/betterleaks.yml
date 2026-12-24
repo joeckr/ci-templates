@@ -10,6 +10,7 @@ jobs:
   betterleaks:
     name: Run Betterleaks
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:
@@ -20,12 +21,16 @@ jobs:
           persist-credentials: false
 
       - name: Install Betterleaks
+        shell: bash
         run: |
-          VERSION=$(curl -s -H "Accept: application/vnd.github.v3+json" \
+          VERSION=$(curl -fsS -H "Accept: application/vnd.github.v3+json" \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            https://api.github.com/repos/betterleaks/betterleaks/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+            https://api.github.com/repos/betterleaks/betterleaks/releases/latest | jq -er '.tag_name') || {
+            VERSION=$(curl -fsS https://api.github.com/repos/betterleaks/betterleaks/releases/latest | jq -er '.tag_name')
+          }
           if [ -z "$VERSION" ]; then
-            VERSION=$(curl -s https://api.github.com/repos/betterleaks/betterleaks/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+            echo "::error::Failed to resolve Betterleaks version"
+            exit 1
           fi
           VERSION=${VERSION#v}
           wget -qO- "https://github.com/betterleaks/betterleaks/releases/download/v${VERSION}/betterleaks_${VERSION}_linux_x64.tar.gz" | sudo tar -xz -C /usr/local/bin betterleaks
